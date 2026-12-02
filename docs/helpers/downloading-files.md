@@ -117,7 +117,16 @@ to detect the error yourself.
 Files live on the datacenter in their `DCID`. `client.FileDC(ctx, dc)` returns an invoker
 for that DC: the pool is created once and cached, wrapped with your
 `Options.Middlewares`, uses the primary session for the home DC, and follows
-`FILE_MIGRATE`. Pool size is `Options.FilePoolSize` (default 4).
+`FILE_MIGRATE`. Pool size is `Options.FilePoolSize` (default 4), and a pool
+connection carries one request at a time.
+
+The pool connects to the media-only addresses of the DC (`media_only` in
+`help.getConfig`) where the config of the client lists them, and to the regular ones
+otherwise. Telegram limits downloads through the regular addresses to about 5 MiB/s per
+account, with `FLOOD_WAIT` for more; through the media-only ones a client gets 40-50 MiB/s.
+`client.Download` uses the primary connection and stays at that limit: for speed, download
+through `FileDC` with `DownloadVia`. The list of media-only addresses depends on the
+account, and not every DC has them. `Options.FileDCRegularOnly` turns this off.
 
 Downloads through such an invoker can still use CDN redirects with `DownloadVia`:
 
