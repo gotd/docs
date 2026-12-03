@@ -16,6 +16,17 @@ d := downloader.NewDownloader()
 
 The `telegram.Client` also exposes a ready-made one as `client.Downloader()`.
 
+For the fastest download from a running client, use `client.Download`:
+
+```go
+_, err := client.Download(location).ToPath(ctx, "video.mp4")
+```
+
+Since v0.167.1 it sends the requests through the client's file pools on the media-only
+addresses of the datacenter and keeps `Options.FilePoolSize` parts (default 4) in flight:
+about 40 MiB/s from a server, where a downloader over `client.API()` gets about 4 MiB/s
+(see [Other datacenters and CDN](#other-datacenters-and-cdn)).
+
 ## Downloading to a destination
 
 `Download` returns a builder with terminal methods:
@@ -26,7 +37,13 @@ _, err := d.Download(client.API(), location).ToPath(ctx, "out.jpg")
 
 // To any io.Writer (a buffer, an HTTP response, …).
 _, err = d.Download(client.API(), location).Stream(ctx, w)
+
+// To any io.WriterAt, several parts at a time.
+_, err = d.Download(client.API(), location).WithThreads(4).Parallel(ctx, f)
 ```
+
+`ToPath` and `Parallel` download `WithThreads` parts at a time; `Stream` writes in order
+and downloads one part at a time.
 
 Both return the `tg.StorageFileTypeClass` describing the downloaded content.
 
@@ -124,8 +141,8 @@ The pool connects to the media-only addresses of the DC (`media_only` in
 `help.getConfig`) where the config of the client lists them, and to the regular ones
 otherwise. Telegram limits downloads through the regular addresses to about 5 MiB/s per
 account, with `FLOOD_WAIT` for more; through the media-only ones a client gets 40-50 MiB/s.
-`client.Download` uses the primary connection and stays at that limit: for speed, download
-through `FileDC` with `DownloadVia`. The list of media-only addresses depends on the
+`client.Download` uses these pools since v0.167.1 (before, it used the primary connection
+and stayed at that limit). The list of media-only addresses depends on the
 account, and not every DC has them. `Options.FileDCRegularOnly` turns this off.
 
 Downloads through such an invoker can still use CDN redirects with `DownloadVia`:
