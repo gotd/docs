@@ -15,6 +15,20 @@ import "github.com/gotd/td/telegram/uploader"
 u := uploader.NewUploader(client.API())
 ```
 
+From a running `telegram.Client`, `client.Uploader()` (since v0.167.2) is faster: it sends
+parts through a pool of `Options.UploadPoolSize` connections (default 8) to the home
+datacenter, one part per connection, as the upload sessions of Telegram Desktop.
+
+```go
+u := client.Uploader()
+```
+
+An uploader over `client.API()` sends all parts over the primary connection and keeps
+1 MiB in flight by default. Don't raise that much with `WithThreads`: with a few MiB in
+flight on one connection, Telegram may close it with transport error -429 (transport
+flood), and the upload fails. From a server, 512 MiB took 25 s over `client.API()`
+(20.6 MiB/s) and 12 s with `client.Uploader()` (41.8 MiB/s).
+
 ## Sources
 
 | Method                              | Uploads from              |
@@ -67,7 +81,7 @@ The uploader is configured with chained options:
 
 ```go
 u := uploader.NewUploader(client.API()).
-	WithThreads(4).           // parallel chunk streams
+	WithThreads(2).           // parts in flight; keep threads × part size ≤ 1 MiB per connection
 	WithPartSize(512 * 1024). // chunk size
 	WithProgress(progress{})  // progress tracker, see below
 ```
