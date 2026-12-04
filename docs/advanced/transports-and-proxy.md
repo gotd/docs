@@ -48,6 +48,10 @@ See the
 [`tdesktop-mimic`](https://github.com/gotd/td/tree/main/examples/tdesktop-mimic)
 example.
 
+The reported Desktop version follows the schema layer of gotd; see
+[API layers and app version](./layers.md) for why the two must agree and for sessions
+taken over from Telegram Desktop.
+
 ## SOCKS and HTTP proxies
 
 For ordinary proxies, plug a custom dialer into a plain resolver via
