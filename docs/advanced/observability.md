@@ -119,10 +119,10 @@ generated from the code and checked in CI, so it is never behind a release.
 | `gotd.client.file.migrations` | counter | `dc` (target), `source` | `FILE_MIGRATE` hops. |
 | `gotd.client.pools` | gauge | `kind` (`file`, `migrate`, `cdn`, `upload`) | Open pools while `Run` runs. |
 | `gotd.client.invoke.duration` | histogram, s | `result` (`ok`, `rpc_error` with `code`, `canceled`, `error`) | Duration of every request, including `client.API()` calls. |
-| `gotd.client.updates.server.delay` | histogram, s | | From the date of a new message to the server message carrying it: the server's own delay. |
-| `gotd.client.updates.receive.delay` | histogram, s | | From the server message (`msg_id`) to its read from the transport: network and clock offset. |
-| `gotd.client.updates.process.duration` | histogram, s | | From the read to the `UpdateHandler` call. |
-| `gotd.client.updates.handle.duration` | histogram, s | | Duration of the `UpdateHandler` call. |
+| `gotd.client.updates.server.delay` | histogram, s | `kind` (`channel`, `other`) | From the date of a new message to the server message (`msg_id`) that pushed it: the server's own delay. The date has one-second resolution. |
+| `gotd.client.updates.receive.delay` | histogram, s | | From the server message to its read from the transport, above the fastest delivery seen, so the clock difference cancels out: network and queueing. |
+| `gotd.client.updates.process.duration` | histogram, s | | From the read to the `UpdateHandler` call: decryption, decompression, decoding, scheduling. |
+| `gotd.client.updates.handle.duration` | histogram, s | `result` (`ok`, `error`) | Duration of the `UpdateHandler` call. |
 
 `invoke.duration` has no method attribute: one series per TL method would be too many.
 For per-method metrics, add a [middleware](../helpers/middleware).
