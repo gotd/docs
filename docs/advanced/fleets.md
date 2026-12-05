@@ -177,6 +177,46 @@ The handler has no authentication of its own: serve it on a private address or w
 yours. It can stop every account, and with `Options.Import` it takes sessions, which are
 credentials; it never returns one. `Options.ReadOnly` serves only the reads.
 
+### Lazy accounts and budgets
+
+With thousands of accounts, most are needed now and then, and everything a fleet does at once
+(starting, reconnecting after a proxy comes back) hits the same proxies and addresses at once.
+
+An account with `Spec.Lazy` is not started with the others. `Manager.Do` starts it when it is
+needed, waits until its client is up and calls the function with it; the Manager stops it after
+`ManagerOptions.IdleTimeout` (5 minutes) without a call. An idle account has no connection and
+no goroutines. `Do` works the same for an account that runs anyway, and returns
+`fleet.ErrNotRunning` for one that is stopped or paused.
+
+```go
+err := m.Do(ctx, "support-7", func(ctx context.Context, member *fleet.Member) error {
+	_, err := member.Telegram().API().MessagesSendMessage(ctx, req)
+	return err
+})
+```
+
+Budgets are connections and requests per second, shared by the clients of a group
+(`ManagerOptions.Limits`, called once per group) and by all clients (`ManagerOptions.Total`):
+
+```go
+fleet.ManagerOptions{
+	// A thousand accounts start over a minute, not in one second; so do their
+	// reconnects when a proxy comes back.
+	Total: fleet.Limit{Connects: 20, ConnectBurst: 20},
+	Limits: func(group string) fleet.Limit {
+		return fleet.Limit{Connects: 5, Requests: 30, RequestBurst: 10}
+	},
+}
+```
+
+A client waits for a connection in its resolver and for a request in a middleware put before the
+others, so the fleet's request signals don't count the wait. `gotd.fleet.limit.wait` records
+the waits by group and kind (`connect`, `request`); a rise means the budget is what holds the
+fleet back. Zero rates are no limit, the default.
+
+A budget keeps a fleet within what its addresses are allowed; it is not a way around
+Telegram's limits for an account, which still answers with `FLOOD_WAIT`.
+
 ## Testing a fleet
 
 [teled](https://github.com/gotd/teled), a Telegram server in Go, runs in a test with
@@ -211,6 +251,7 @@ tells the accounts apart; it runs 1000 accounts in about 20 seconds.
 
 ## What an account costs
 
-An idle connected client is 12 goroutines and about 100 KB, measured with
-`GOTD_COST_CLIENTS=1000 go test -run TestClientCost -v ./telegram/` against the in-process
-test server (the figure includes the server).
+An idle connected client is 7 goroutines and about 80 KB (12 goroutines and 100 KB before
+v0.176.0), measured with `GOTD_COST_CLIENTS=1000 go test -run TestClientCost -v ./telegram/`
+against the in-process test server (the figure includes the server). A lazy account costs
+nothing while it is idle.
