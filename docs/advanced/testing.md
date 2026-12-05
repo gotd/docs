@@ -39,3 +39,28 @@ The [recipes](https://github.com/gotd/td/tree/main/examples/testing) run in gotd
 For tests of the whole client (connection, encryption, sessions) gotd has an in-process
 MTProto server, [`tgtest`](https://ref.gotd.dev/pkg/github.com/gotd/td/tgtest.html), which
 its own tests use.
+
+## Record and replay a session
+
+[`telegram/replay`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/replay.html) records
+what a client sent and got, and plays it back in a test with no network:
+
+```go
+// Once, against Telegram or teled, with a test account.
+rec := replay.NewRecorder(file, replay.RecorderOptions{})
+rec.Apply(&opts) // the middleware and the update handler of opts
+
+// In the test.
+p, err := replay.Load(file, replay.PlayerOptions{})
+api := tg.NewClient(p) // the recorded answers and errors
+err = p.Run(ctx, handler, func(ctx context.Context) error {
+	return bot.Start(ctx, api)
+})
+require.NoError(t, p.Left()) // every recorded call was made
+```
+
+A call gets the answer of the next recorded call of its method (`Strict` matches the request
+byte for byte too). Updates come to the handler in the same places of the session: each after
+the calls recorded before it. A record holds the texts, phones and media of the session: keep
+records of test accounts only.
+

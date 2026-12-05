@@ -217,6 +217,15 @@ fleet back. Zero rates are no limit, the default.
 A budget keeps a fleet within what its addresses are allowed; it is not a way around
 Telegram's limits for an account, which still answers with `FLOOD_WAIT`.
 
+### Headroom
+
+`fleet.Options.Headroom` takes a `headroom.Model` shared by the accounts: each counts its
+requests against it, and the first flood wait of one account teaches the ceiling to all.
+`Account.Headroom()` gives an account's headroom by class of requests, `Fleet.Headroom()` the
+least and the median over the accounts with the worst by name, `gotd.fleet.headroom` the same
+without an account label; `fleethttp` serves both. See
+[Observability](observability#headroom-to-the-limits).
+
 ## Testing a fleet
 
 [teled](https://github.com/gotd/teled), a Telegram server in Go, runs in a test with
