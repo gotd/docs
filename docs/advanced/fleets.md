@@ -177,6 +177,38 @@ The handler has no authentication of its own: serve it on a private address or w
 yours. It can stop every account, and with `Options.Import` it takes sessions, which are
 credentials; it never returns one. `Options.ReadOnly` serves only the reads.
 
+## Testing a fleet
+
+[teled](https://github.com/gotd/teled), a Telegram server in Go, runs in a test with
+`teledtest` and can fail the way Telegram and networks do, so a fleet's handling of a bad day
+is tested before it happens:
+
+```go
+srv := teledtest.NewMemory(t)               // in memory, no container
+accounts, err := srv.SignUpMany(ctx, 1000, 16) // sessions of signed-up accounts
+proxy := srv.Proxy()                         // what a group connects through
+
+m, err := fleet.NewManager(fleet.ManagerOptions{
+	Store: fleet.NewMemoryStore(),
+	Options: func(s fleet.Spec) (telegram.Options, error) {
+		return proxy.ClientOptions(nil), nil
+	},
+	// ...
+})
+// m.Import each account's session, go m.Run(ctx), then:
+
+f := srv.Faults()
+f.Freeze(user.ID, time.Now().Add(30*24*time.Hour)) // app config and FROZEN_METHOD_INVALID
+f.Ban(user.ID)                                     // USER_DEACTIVATED_BAN
+f.Revoke(user.ID)                                  // AUTH_KEY_UNREGISTERED
+f.FloodWait(user.ID, "messages.*", 30*time.Second)
+f.Add(user.ID, faults.Rule{Method: "help.getConfig", Drop: true}) // no answer
+proxy.Down()                                       // the whole group disconnects
+```
+
+teled's `e2e/fleet_test.go` does all of it with `fleet.Manager` and checks that the fleet
+tells the accounts apart; it runs 1000 accounts in about 20 seconds.
+
 ## What an account costs
 
 An idle connected client is 12 goroutines and about 100 KB, measured with
