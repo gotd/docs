@@ -1,0 +1,161 @@
+# Fleets
+
+For hundreds or thousands of accounts in a process, metrics labelled by account don't work:
+accounts × methods × DCs × histogram buckets is millions of series, and a line per account
+tells nothing. [`telegram/fleet`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/fleet.html)
+watches the accounts as one fleet:
+
+- how many accounts are in each state, and how they move between states;
+- which accounts stand out from the others;
+- an event when an account is lost, with what it did before.
+
+```go
+f, err := fleet.New(fleet.Options{
+	MeterProvider: meterProvider,
+	OnEvent: func(e fleet.Event) {
+		if e.Dump != nil { // auth_lost, frozen or banned
+			log.Warn("account lost", "account", e.Account, "reason", e.Reason,
+				"summary", e.Dump.Summary())
+		}
+	},
+})
+for _, name := range accounts {
+	opts := telegram.Options{MeterProvider: meterProvider /* , Middlewares: … */}
+	acc := f.Account(name)
+	acc.Apply(&opts) // after the other middlewares of opts
+	clients[name] = telegram.NewClient(appID, appHash, opts)
+}
+```
+
+Give all clients one `MeterProvider` without an account attribute: their `gotd.client.*`
+metrics then sum over the fleet, and the fleet's own metrics tell the accounts apart.
+
+## States
+
+The state of an account is the worst of what is known about it:
+
+| State | When |
+| --- | --- |
+| `idle` | not connected yet, or `Account.Stopped` |
+| `ready` | connected, nothing wrong |
+| `flood_wait` | waiting out a `FLOOD_WAIT` |
+| `connecting`, `disconnected` | the primary connection |
+| `frozen` | requests fail with `FROZEN_METHOD_INVALID`, or `OnFrozen` |
+| `auth_lost` | the session was revoked or terminated (`OnAuthLost`, `telegram.IsAuthLost`) |
+| `banned` | `PHONE_NUMBER_BANNED`, or the account is deleted |
+
+A successful request that needs an authorization brings an account back from `auth_lost`.
+The end of a freeze is not visible in requests (a frozen account can still read): an account
+leaves `frozen` after `Options.FrozenTTL` (2 hours) or `Account.SetFrozen(false, "")`.
+
+Each change is an `Event` with the reason (the RPC error type). Before `frozen`, `auth_lost`
+and `banned` it carries the [black box](observability#black-box) record of the account, 64
+entries by default (about 8 KB an account).
+
+## Outliers
+
+The fleet sums four signals per account over a window (10 minutes): requests, errors, seconds
+of flood wait and disconnects. An account is an outlier by a signal when it has more than 5
+times the median of the fleet, and more than a floor (10 errors, 60 s of flood wait,
+5 disconnects). `Fleet.Outliers`, `Fleet.Worst(signal, n)` and `Fleet.Statuses` read them at
+any time.
+
+## Metrics, dashboard and alerts
+
+| Metric | |
+| --- | --- |
+| `gotd.fleet.accounts{state}` | accounts by state |
+| `gotd.fleet.transitions{from,to}` | state changes |
+| `gotd.fleet.outliers{signal}` | accounts that stand out |
+| `gotd.fleet.signal.median{signal}` | what a usual account does |
+| `gotd.fleet.worst{signal,account}` | the 5 worst accounts per signal, by name |
+
+Only `worst` names accounts, and it is bounded. Collecting the metrics of 10 000 accounts
+takes about 12 ms; the middleware costs about 300 ns a request.
+
+gotd's [dashboard](observability#dashboard-and-alerts) has a "Fleet" row, and its alerts include
+three on shares of the fleet, so they fit ten accounts and ten thousand: more than 1% of the
+accounts lost in an hour, more than 20% without a connection for 10 minutes, outliers for
+30 minutes.
+
+## Running a fleet
+
+`fleet.Manager` runs the clients too. It keeps the accounts and their sessions in a `Store`
+(`DirStore`: a directory per account, owner-only files; `MemoryStore` for tests), starts
+them, restarts a client after an error with a backoff, and stops an account for good when its
+authorization is lost or it is banned:
+
+```go
+m, err := fleet.NewManager(fleet.ManagerOptions{
+	Store:   fleet.DirStore{Dir: "accounts"},
+	Fleet:   f, // the fleet above, or a default one
+	AppID:   appID,
+	AppHash: appHash,
+	Options: func(s fleet.Spec) (telegram.Options, error) {
+		return telegram.Options{Resolver: proxies[s.Group]}, nil
+	},
+	Run: func(ctx context.Context, m *fleet.Member) error {
+		return work(ctx, m.Telegram().API()) // nil stops the account, an error restarts it
+	},
+	OnStop: func(s fleet.Spec, err error) { /* fleet.IsFinal(err): sign in again */ },
+})
+go m.Run(ctx)
+```
+
+At runtime: `Add`, `Remove` (with its session), `Start`, `Stop`, `Restart`, and
+`Pause(name, reason)` / `Resume`, kept in the store across restarts of the process.
+
+`Spec.Group` is what accounts share and can fail together, e.g. their proxy. `Fleet.Groups`
+and `gotd.fleet.group.connected` tell a dead proxy (a whole group disconnected) from banned
+accounts; the `GotdFleetGroupDown` alert fires for it.
+
+### Health checks
+
+The Manager checks every running account every 15 minutes, spread at random, and on demand
+with `Check(name)`. The default check asks the server who the account is, which proves the
+connection and the authorization; for a frozen account it also reads the freeze state, the
+only way to learn that a freeze is over. The last check is in `Status.Health`.
+
+`Manager.Healthz(0.5)` is an `http.Handler` for a load balancer or a probe: the report as JSON,
+with status 503 when more than half of the running accounts are not ready.
+
+### Hooks
+
+| `fleet.Options` | Called when |
+| --- | --- |
+| `OnEvent` | an account changes state |
+| `OnLost` | an account gets frozen, loses its authorization or is banned, with its black box record |
+| `OnFloodWait` | a request of an account gets a `FLOOD_WAIT` |
+| `OnTimeout` | a request of an account gets no answer in time |
+| `OnOutlier` | an account becomes an outlier by a signal, once until it is not |
+
+Hooks run on the goroutine of their cause and must not block. With a Manager they can act, e.g.
+pause an account that stands out by flood waits:
+
+```go
+OnOutlier: func(o fleet.Outlier) {
+	if o.Signal == fleet.FloodWait {
+		go m.Pause(ctx, o.Status.Account, "flood wait outlier")
+	}
+},
+```
+
+### Importing accounts
+
+`Manager.Import(ctx, spec, data)` adds an account with a session from elsewhere; it signs in
+with no code:
+
+| From | Decode with |
+| --- | --- |
+| Telegram Desktop `tdata` | `tdesktop.Read(path, passcode)`, then `session.TDesktopSession(account)` |
+| Telethon `StringSession` | `session.TelethonSession` |
+| Pyrogram session string (all three formats) | `session.PyrogramSession` |
+| GramJS `StringSession` | `session.GramJSSession` |
+| gogram session string | `session.GogramSession` |
+| any of the strings | `session.StringSession` tells the format by its shape |
+
+## What an account costs
+
+An idle connected client is 12 goroutines and about 100 KB, measured with
+`GOTD_COST_CLIENTS=1000 go test -run TestClientCost -v ./telegram/` against the in-process
+test server (the figure includes the server).
