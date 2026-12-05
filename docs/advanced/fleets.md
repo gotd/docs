@@ -154,6 +154,29 @@ with no code:
 | gogram session string | `session.GogramSession` |
 | any of the strings | `session.StringSession` tells the format by its shape |
 
+### HTTP API
+
+`fleethttp.Handler(m, opts)` serves the Manager over HTTP, for an admin page or a script:
+
+```go
+mux.Handle("/admin/", http.StripPrefix("/admin", fleethttp.Handler(m, fleethttp.Options{})))
+```
+
+| Route | Does |
+| --- | --- |
+| `GET /accounts`, `GET /accounts/{name}` | spec, running, state, DC, signals, last health check |
+| `POST /accounts` | add an account; with `"session"`, import one (only with `Options.Import`) |
+| `PUT /accounts/{name}` | change the group and labels; a running account restarts with them |
+| `DELETE /accounts/{name}` | stop the account, delete it with its session |
+| `POST /accounts/{name}/start`, `stop`, `restart`, `pause`, `resume`, `check` | as the Manager's methods; `pause` takes `{"reason": "..."}` |
+| `GET /accounts/{name}/blackbox` | the black box record, JSON lines |
+| `GET /fleet` | accounts by state, groups, outliers and worst accounts by signal |
+| `GET /healthz` | `Manager.Report`, 503 when not OK |
+
+The handler has no authentication of its own: serve it on a private address or wrap it in
+yours. It can stop every account, and with `Options.Import` it takes sessions, which are
+credentials; it never returns one. `Options.ReadOnly` serves only the reads.
+
 ## What an account costs
 
 An idle connected client is 12 goroutines and about 100 KB, measured with
