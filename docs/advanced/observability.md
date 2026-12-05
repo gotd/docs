@@ -297,4 +297,48 @@ Use hooks to act on events. Use metrics and logs to watch them.
 ## Tracing
 
 `TracerProvider` in `telegram.Options` and `updates.Config` adds spans for requests and
-update processing; see [Debugging](debugging).
+update processing; see also [Debugging](debugging).
+
+An update pushed by the server is one trace from the connection to the answers of your
+handler:
+
+```
+Updates: updates                      consumer, started when the message was received
+├─ updates.Manager.Handle             engine: queue, gaps, getDifference
+│  └─ handleUpdates → handleSeq → …
+│     └─ updates.handler              your handler: source, count, error
+│        ├─ Invoke: messages.sendMessage
+│        └─ Invoke: messages.readHistory
+```
+
+- The root span starts at the time the message was received and carries
+  `gotd.updates.delivery_delay`, how late the update reached the client by the server's clock.
+- Requests the handler makes with its `ctx` are children of `updates.handler`, so a slow answer
+  shows where the time went: delivery, the engine's queue, the handler, or a request with its
+  flood waits and retries.
+- Pass the same `TracerProvider` to both options. Without it there are no spans and no cost.
+
+## Black box
+
+[`telegram/blackbox`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/blackbox.html)
+keeps the last events of a client in memory, like a flight recorder: requests by method with
+duration and RPC error type, flood waits, connection states. No content: no bodies, peers or
+error texts.
+
+```go
+rec := blackbox.New(blackbox.Options{
+	OnDump: func(d blackbox.Dump) { _ = d.WriteJSON(file) },
+})
+rec.Apply(&opts) // after the other middlewares of opts
+client := telegram.NewClient(appID, appHash, opts)
+```
+
+`OnDump` is called when a request fails with a lost authorization, a frozen account or a
+banned number, at most once per reason an hour: the record says what the account did before.
+`Recorder.Dump(reason)` takes it at any other moment, `Recorder.Note` adds your own marks.
+The dump is JSON lines: a header with a summary (requests and rate, by method with failures
+and flood waits, errors by type, disconnects), then the entries.
+
+A request costs about 100 ns to record; 256 entries are about 30 KB.
+
+For many accounts, see [Fleets](fleets).
