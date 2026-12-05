@@ -96,6 +96,11 @@ scope attribute into a label (`otel_scope_account` above).
 
 ## Metrics
 
+The tables below explain the metrics and their attributes. The complete list, with units and
+the names Prometheus gives them over OTLP, is
+[METRICS.md](https://github.com/gotd/td/blob/main/METRICS.md) in the repository: it is
+generated from the code and checked in CI, so it is never behind a release.
+
 ### Client (`telegram.Options.MeterProvider`)
 
 | Metric | Type | Attributes | Meaning |
@@ -112,8 +117,12 @@ scope attribute into a label (`otel_scope_account` above).
 | `gotd.client.pool.create.duration` | histogram, s | `kind`, `result` | Time to create a pool (connect and authorization transfer). |
 | `gotd.client.pool.evicted` | counter | `dc`, `kind`, `reason` | Cached pools dropped, e.g. after `AUTH_KEY_UNREGISTERED`. |
 | `gotd.client.file.migrations` | counter | `dc` (target), `source` | `FILE_MIGRATE` hops. |
-| `gotd.client.pools` | gauge | `kind` (`file`, `migrate`, `cdn`) | Open pools while `Run` runs. |
+| `gotd.client.pools` | gauge | `kind` (`file`, `migrate`, `cdn`, `upload`) | Open pools while `Run` runs. |
 | `gotd.client.invoke.duration` | histogram, s | `result` (`ok`, `rpc_error` with `code`, `canceled`, `error`) | Duration of every request, including `client.API()` calls. |
+| `gotd.client.updates.server.delay` | histogram, s | | From the date of a new message to the server message carrying it: the server's own delay. |
+| `gotd.client.updates.receive.delay` | histogram, s | | From the server message (`msg_id`) to its read from the transport: network and clock offset. |
+| `gotd.client.updates.process.duration` | histogram, s | | From the read to the `UpdateHandler` call. |
+| `gotd.client.updates.handle.duration` | histogram, s | | Duration of the `UpdateHandler` call. |
 
 `invoke.duration` has no method attribute: one series per TL method would be too many.
 For per-method metrics, add a [middleware](../helpers/middleware).
@@ -135,6 +144,15 @@ For per-method metrics, add a [middleware](../helpers/middleware).
 | `gotd.updates.channel.inaccessible` | counter | | Channels dropped after `CHANNEL_PRIVATE`. |
 | `gotd.updates.stopped` | counter | `op` | Calls rejected with `updates.ErrStopped`. |
 | `gotd.updates.dispatched` | counter | `source` (`live`, `difference`) | Updates passed to the handler. |
+
+### Gap recovery (`gaprecovery.Options.MeterProvider`)
+
+| Metric | Type | Attributes | Meaning |
+| --- | --- | --- | --- |
+| `gotd.updates.gap_recovery.gaps` | counter | `result` (`complete`, `incomplete`, `error`, `dropped`) | Channel gaps read back from the history. `incomplete`: the limit cut it, or the start was unknown. |
+| `gotd.updates.gap_recovery.messages` | counter | | Messages recovered and delivered. |
+| `gotd.updates.gap_recovery.duration` | histogram, s | | Time to recover a gap. |
+| `gotd.updates.gap_recovery.queue` | gauge | | Gaps waiting. |
 
 ### Downloader (`Downloader.WithMeterProvider`)
 
@@ -181,7 +199,9 @@ defer reg.Unregister()
 - **Updates are complete:**
   - `difference.requests{result="too_long"}` and `channel.too_long` are rare;
   - `gaps{action="detected"}` is followed by a resolution;
-  - `before_run{action="dropped"}` is zero, unless you chose `BeforeRunDrop`.
+  - `before_run{action="dropped"}` is zero, unless you chose `BeforeRunDrop`;
+  - with `gaprecovery`, every `channel.too_long` is followed by `gap_recovery.gaps` with
+    `result="complete"`; `error` and `dropped` mean lost messages.
 - **Authorization:** any increase of `auth.lost` needs attention; `kind="banned"` or
   `"deleted"` means the account is gone. Any `account.restricted` means a frozen
   account or a banned number.
