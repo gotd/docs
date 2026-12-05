@@ -318,6 +318,54 @@ Updates: updates                      consumer, started when the message was rec
   flood waits and retries.
 - Pass the same `TracerProvider` to both options. Without it there are no spans and no cost.
 
+### Into your own server
+
+With a server of your own that knows gotd's `invokeWithTrace` wrapper, such as
+[teled](https://github.com/gotd/teled), the trace goes on in the server:
+
+```go
+tgtrace.Apply(&opts, nil) // last; W3C traceparent, tracestate and baggage
+```
+
+Each request made with a span in its `ctx` is wrapped with the span's context; the server's
+span of the request is its child, so one trace shows the update, the handler, the request
+and what the server did with it. A request without a span is sent as it is. Telegram's
+servers do not know the wrapper and fail every request in it: use it only with your own.
+A server uses `tgtrace.Extract(ctx, nil, req)` to continue the trace.
+
+## Headroom to the limits
+
+A flood wait says a limit was hit, not how close the client was before.
+[`telegram/headroom`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/headroom.html)
+counts the requests of a client by class (a method by default) over 10 s, 1 min and 10 min,
+and learns the ceiling of each window from the flood waits: the count that got one. A flood
+wait teaches only the windows at least as long as the wait, as a shorter one would have been
+waited out sooner, and a ceiling goes up as soon as more requests pass without one.
+
+```go
+model := headroom.NewModel()
+model.Load(saved)                      // what an earlier run learned, model.Ceilings()
+rec, err := headroom.New(headroom.Options{
+	Model: model,
+	Class: func(method string) string { // methods that share a limit
+		if method == "messages.sendMessage" || method == "messages.sendMedia" {
+			return "send"
+		}
+		return method
+	},
+	MeterProvider: meterProvider,
+})
+rec.Apply(&opts)
+
+h, ok := rec.Headroom("send") // h.Left: 1 idle, 0 at the ceiling, below 0 past it
+```
+
+`gotd.client.headroom` reports it by class and window. In a fleet, `fleet.Options.Headroom`
+gives all accounts one model: the first flood wait of one account tells all of them, and
+`gotd.fleet.headroom` shows the least and the median headroom over the accounts (see
+[Fleets](fleets)). It is for staying below the limits, as Telegram asks; it does not hide
+an account from the server's anti-abuse.
+
 ## Black box
 
 [`telegram/blackbox`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/blackbox.html)
