@@ -40,25 +40,29 @@ func main() {
 
 ## Why gotd
 
-* **Full MTProto 2.0** implementation in pure Go — call any method via
-  [`client.API()`](./basics/calling-the-api.md).
-* **Highly optimized**: low memory (≈150 KB per idle client) and CPU overhead; can
-  handle thousands of concurrent clients.
-* **Generated types** for the whole Telegram schema, with embedded official
-  documentation and links.
-* **Helpers** that hide the sharp edges of the raw API: a
-  [message sender](./helpers/message-sender.md),
-  [uploads](./helpers/uploading-files.md),
-  [downloads](./helpers/downloading-files.md),
-  [pagination iterators](./helpers/query-iterators.md),
-  [peer resolution](./helpers/peers.md) and an
-  [update-recovery engine](./helpers/updates-recovery.md).
-* **Robust**: automatic reconnects with keepalive, datacenter migration, request
-  cancellation via context, and middleware for
-  [rate limiting and FLOOD_WAIT handling](./helpers/middleware.md).
-* **Secure**: conforms to Telegram's
-  [security guidelines](https://core.telegram.org/mtproto/security_guidelines),
-  with secure PRNG, replay-attack protection, 2FA and MTProxy support.
+* **Full MTProto 2.0** in pure Go: [every method](./basics/calling-the-api.md) of the
+  Telegram API, with generated types for the whole schema and its documentation; no `any`.
+* **You can see what it does.** Every connection, request, update and transfer is
+  [measured](./advanced/observability.md) over OpenTelemetry. A Grafana dashboard and
+  alerting rules ship with the library, and CI checks they cover every metric.
+* **No silent update loss.** The [updates engine](./helpers/updates-recovery.md) recovers
+  gaps through `getDifference`. When the server answers that a channel gap is too long,
+  [`gaprecovery`](./helpers/updates-recovery.md#channel-gaps) reads the missing messages
+  from the history, and whatever stays lost is a metric and an alert.
+* **Sign-in that handles every server answer**: app, SMS and call codes, email codes and
+  email setup, paid SMS, 2FA, sign-up and QR, as [states](./authentication/sign-in-states.md)
+  like TDLib's. Verification checks are recognised and left to your application.
+* **Fast transfers**: parallel downloads and uploads, through media-only datacenters
+  when Telegram offers them. About 40–50 MiB/s each way was measured on one account.
+* **Testable without Telegram**: script the server with `tgmock` and
+  [test bots, sign-in and recovery](./advanced/testing.md) with no network.
+  `tgtest` is an in-process MTProto server for tests of the client itself.
+* **Robust**: reconnects with keepalive, datacenter migration, cancellation through
+  context, and middleware for [rate limiting and FLOOD_WAIT](./helpers/middleware.md).
+* **Light**: about 150 KB per idle client; thousands of clients in one process.
+* **Secure**: follows Telegram's
+  [security guidelines](https://core.telegram.org/mtproto/security_guidelines), with a
+  secure PRNG, replay protection, 2FA and MTProxy support.
 
 :::warning[Read this first]
 Before using this library on a real account, read the

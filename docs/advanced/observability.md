@@ -209,6 +209,21 @@ defer reg.Unregister()
   - `downloads{result="error"}`, `hash.mismatches` and `retries.exhausted` stay near zero;
   - `scheduler.window` recovers after `scheduler.backoffs`.
 
+### Dashboard and alerts
+
+gotd ships both, checked in CI against the metrics it has:
+
+- [`_grafana/gotd.json`](https://github.com/gotd/td/blob/main/_grafana/gotd.json): a Grafana
+  dashboard with a panel for every metric, by job and by client;
+- [`_grafana/alerts.yml`](https://github.com/gotd/td/blob/main/_grafana/alerts.yml):
+  Prometheus alerting rules for the conditions above (authorization lost, restricted account,
+  lost channel gaps, late updates, disconnects, flood waits, request timeouts, corrupt
+  downloads), backtested on a week of production. Load them into Prometheus as they are, or
+  turn them into Grafana alert rules.
+
+Both expect the OTLP names Prometheus gives (see [METRICS.md](https://github.com/gotd/td/blob/main/METRICS.md))
+and group by the scope attribute when several clients share a process.
+
 ## Logs
 
 Events are logged through the `Logger` you pass. Attributes are structured fields, and

@@ -277,7 +277,7 @@ updates.Config{
 When a channel gap is too long to recover (`updates.channelDifferenceTooLong`), the
 engine moves to the new state and reports the gap with the latest messages returned by
 the server. They are not passed to your handler, because they may include messages it
-has already received. Backfill what you missed with `messages.getHistory`:
+has already received:
 
 ```go
 updates.Config{
@@ -287,6 +287,43 @@ updates.Config{
 	},
 }
 ```
+
+In busy channels this is not rare: one production account sees about a hundred such gaps
+a day, 50–120 messages each. The messages in between are only in the history.
+[`gaprecovery`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/updates/gaprecovery.html)
+reads them for you:
+
+```go
+import "github.com/gotd/td/telegram/updates/gaprecovery"
+
+rec := gaprecovery.New(client.API(), gaprecovery.Options{
+	// Where the gap starts: the last message of the channel you have.
+	Last: func(ctx context.Context, channelID int64) (int, bool, error) {
+		return db.LastMessageID(ctx, channelID)
+	},
+	// The missing messages, oldest first, in pages of up to 100.
+	Deliver: func(ctx context.Context, gap updates.ChannelGap, page []messages.Elem) error {
+		return db.SaveMessages(ctx, page)
+	},
+	MeterProvider: meterProvider, // gotd.updates.gap_recovery.*
+})
+cfg := updates.Config{Handler: d, OnChannelGap: rec.OnChannelGap}
+go rec.Run(ctx)
+```
+
+- Without your own storage, wrap the handler with a
+  [`Tracker`](https://ref.gotd.dev/pkg/github.com/gotd/td/telegram/updates/gaprecovery.html#Tracker):
+  it remembers the last message of each channel in memory (`Tracker: t`,
+  `Handler: t.Wrap(d)`).
+- When the start is unknown, only the `NewLimit` (100) latest messages are delivered; a gap is
+  cut at `Limit` (1000). Both are reported as incomplete in the `Result` and the metrics.
+- `OnChannelGap` never blocks: gaps wait in a bounded queue, one entry per channel.
+- `FLOOD_WAIT` is waited out and the history resumed where it stopped.
+- Edits and deletions inside the gap are not in the history: recovered messages come in their
+  current state.
+
+Watch `gotd.updates.gap_recovery.gaps{result="error"|"dropped"}`: those are messages you don't
+have (the `GotdChannelGapsLost` [alert](../advanced/observability#dashboard-and-alerts)).
 
 ## Channels that aren't pushed
 
